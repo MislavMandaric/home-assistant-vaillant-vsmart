@@ -164,7 +164,7 @@ class VaillantDeviceEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._device.id)},
             "name": self._device.station_name,
-            "sw_version": self._device.firmware,
+            "sw_version": str(self._device.firmware) if self._device.firmware is not None else None,
             "manufacturer": self._device.type,
         }
 
@@ -242,7 +242,7 @@ class VaillantModuleEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._module.id)},
             "name": self._module.module_name,
-            "sw_version": self._module.firmware,
+            "sw_version": str(self._module.firmware) if self._module.firmware is not None else None,
             "manufacturer": self._device.type,
             "via_device": (DOMAIN, self._device.id),
         }
@@ -309,7 +309,7 @@ class VaillantProgramEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._module.id)},
             "name": self._module.module_name,
-            "sw_version": self._module.firmware,
+            "sw_version": str(self._module.firmware) if self._module.firmware is not None else None,
             "manufacturer": self._device.type,
             "via_device": (DOMAIN, self._device.id),
         }
@@ -381,7 +381,7 @@ class VaillantMeasurementEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._module.id)},
             "name": self._module.module_name,
-            "sw_version": self._module.firmware,
+            "sw_version": str(self._module.firmware) if self._module.firmware is not None else None,
             "manufacturer": self._device.type,
             "via_device": (DOMAIN, self._device.id),
         }
