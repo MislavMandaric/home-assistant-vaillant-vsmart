@@ -18,7 +18,7 @@ from .const import (
     PLATFORMS,
 )
 from .entity import VaillantCoordinator
-
+from .diagnostic import VaillantDiagnosticCoordinator
 from .websockets import async_register_websockets
 
 
@@ -56,18 +56,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = VaillantCoordinator(hass, client)
     await coordinator.async_config_entry_first_refresh()
 
+    # Initialiser les diagnostics rapides
+    diagnostic_coordinator = VaillantDiagnosticCoordinator(hass, client)
+    await diagnostic_coordinator.async_refresh()
+
+    # Conserver le coordinateur principal pour les entités existantes
     hass.data[DOMAIN][entry.entry_id] = coordinator
+
+    # Stocker séparément le coordinateur de diagnostic
+    hass.data[DOMAIN][f"{entry.entry_id}_diagnostic"] = diagnostic_coordinator
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+) -> bool:
     """Unload a config entry."""
 
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, PLATFORMS
+    )
+
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
+        diagnostic_coordinator = hass.data[DOMAIN].pop(
+            f"{entry.entry_id}_diagnostic",
+            None,
+        )
+
+        if diagnostic_coordinator is not None:
+            await diagnostic_coordinator.async_shutdown()
+
+        hass.data[DOMAIN].pop(entry.entry_id, None)
 
     return unload_ok

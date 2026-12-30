@@ -30,12 +30,17 @@ UPDATE_INTERVAL = timedelta(minutes=5)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
-
 class VaillantData:
     """Class holding data which coordinator provides to the entity."""
 
-    def __init__(self, client: ThermostatClient, homes: list[Home], devices: list[Device],
-                 measurements: dict[(str, str, MeasurementType), MeasurementItem]) -> None:
+    def __init__(
+        self,
+        client: ThermostatClient,
+        homes: list[Home],
+        devices: list[Device],
+        measurements: dict[tuple[str, str, MeasurementType], MeasurementItem],
+        diagnostics: dict,
+    ) -> None:
         """Initialize."""
 
         self.client = client
@@ -54,6 +59,7 @@ class VaillantData:
             for program in module.therm_program_list
         }
         self.measurements = measurements
+        self.diagnostics = diagnostics
 
 
 class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
@@ -73,30 +79,83 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
         self._client = client
 
     async def _update_method(self):
-        """Fetch data from API endpoint.
-
-        This is the place to pre-process the data to lookup tables
-        so entities can quickly look up their data.
-        """
+        """Fetch data from MiGo API and extract boiler diagnostics."""
 
         try:
+            # Retrieve homes
             homes = await self._client.async_get_homes_data()
-            devices = await self._client.async_get_thermostats_data()
 
-            date_begin = datetime.now() - timedelta(days=1)
-            measurements = {
-                (device.id, module.id, measurement_type): await self._client.async_get_measure(device.id, module.id, measurement_type, MeasurementScale.DAY, date_begin)
-                for device in devices
-                for module in device.modules
-                for measurement_type in SUPPORTED_ENERGY_MEASUREMENT_TYPES+SUPPORTED_DURATION_MEASUREMENT_TYPES
+            # Retrieve raw thermostat data
+            api_constants = (
+                self._client.async_get_thermostats_data.__func__.__globals__
+            )
+
+            path = api_constants["_GET_THERMOSTATS_DATA_PATH"]
+
+            params = {
+                "device_type": api_constants["_VAILLANT_DEVICE_TYPE"],
+                "data_amount": api_constants["_VAILLANT_DATA_AMOUNT"],
+                "sync_device_id": api_constants["_VAILLANT_SYNC_DEVICE_ID"],
             }
 
-            return VaillantData(self._client, homes, devices, measurements)
+            response = await self._client._old_post(path, data=params)
+
+            if response.get("status") != api_constants["_RESPONSE_STATUS_OK"]:
+                raise UpdateFailed("Invalid response from MiGo API")
+
+            raw_devices = response["body"]["devices"]
+
+            # Rebuild existing Device objects
+            devices = [Device(**device) for device in raw_devices]
+
+            # Extract boiler diagnostics
+            diagnostics = {}
+
+            for device in raw_devices:
+                diagnostics[device["_id"]] = {
+                    "ebus_status": device.get("ebus_status"),
+                    "boiler_error": device.get("boiler_error"),
+                    "wifi_status": device.get("wifi_status"),
+                    "firmware": device.get("firmware"),
+                    "system_mode": device.get("system_mode"),
+                }
+
+            # Retrieve existing energy and duration measurements
+            date_begin = datetime.now() - timedelta(days=1)
+
+            measurements = {
+                (device.id, module.id, measurement_type):
+                    await self._client.async_get_measure(
+                        device.id,
+                        module.id,
+                        measurement_type,
+                        MeasurementScale.DAY,
+                        date_begin,
+                    )
+                for device in devices
+                for module in device.modules
+                for measurement_type in (
+                    SUPPORTED_ENERGY_MEASUREMENT_TYPES
+                    + SUPPORTED_DURATION_MEASUREMENT_TYPES
+                )
+            }
+
+            return VaillantData(
+                self._client,
+                homes,
+                devices,
+                measurements,
+                diagnostics,
+            )
+
         except RequestUnauthorizedException as ex:
             raise ConfigEntryAuthFailed from ex
+
         except ApiException as ex:
             _LOGGER.exception(ex)
-            raise UpdateFailed(f"Error communicating with API: {ex}") from ex
+            raise UpdateFailed(
+                f"Error communicating with API: {ex}"
+            ) from ex
 
 
 class VaillantDeviceEntity(CoordinatorEntity[VaillantData]):
@@ -164,7 +223,7 @@ class VaillantDeviceEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._device.id)},
             "name": self._device.station_name,
-            "sw_version": self._device.firmware,
+            "sw_version": str(self._device.firmware) if self._device.firmware is not None else None,
             "manufacturer": self._device.type,
         }
 
@@ -242,7 +301,7 @@ class VaillantModuleEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._module.id)},
             "name": self._module.module_name,
-            "sw_version": self._module.firmware,
+            "sw_version": str(self._module.firmware) if self._module.firmware is not None else None,
             "manufacturer": self._device.type,
             "via_device": (DOMAIN, self._device.id),
         }
@@ -309,7 +368,7 @@ class VaillantProgramEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._module.id)},
             "name": self._module.module_name,
-            "sw_version": self._module.firmware,
+            "sw_version": str(self._module.firmware) if self._module.firmware is not None else None,
             "manufacturer": self._device.type,
             "via_device": (DOMAIN, self._device.id),
         }
@@ -381,7 +440,7 @@ class VaillantMeasurementEntity(CoordinatorEntity[VaillantData]):
         return {
             "identifiers": {(DOMAIN, self._module.id)},
             "name": self._module.module_name,
-            "sw_version": self._module.firmware,
+            "sw_version": str(self._module.firmware) if self._module.firmware is not None else None,
             "manufacturer": self._device.type,
             "via_device": (DOMAIN, self._device.id),
         }
