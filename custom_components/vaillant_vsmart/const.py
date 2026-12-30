@@ -12,7 +12,16 @@ SELECT = "select"
 SENSOR = "sensor"
 SWITCH = "switch"
 WATER_HEATER = "water_heater"
-PLATFORMS = [CLIMATE, NUMBER, SELECT, SENSOR, SWITCH, WATER_HEATER]
+BINARY_SENSOR = "binary_sensor"
+PLATFORMS = [
+    CLIMATE,
+    NUMBER,
+    SELECT,
+    SENSOR,
+    SWITCH,
+    WATER_HEATER,
+    BINARY_SENSOR,
+]
 
 # Configuration and options
 CONF_APP_VERSION = "app_version"
